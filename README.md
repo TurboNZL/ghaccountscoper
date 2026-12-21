@@ -4,9 +4,20 @@ Choose which `gh` account each folder uses.
 
 ## Install
 
-- **Linux (KDE):** `./install.sh`
-- **Windows 11:** copy this folder over and double-click `install.bat`.
-  Accounts and folder rules are per computer, so add them again there.
+**Linux (KDE).** Needs `gh` and Qt for Python (`sudo apt install gh python3-pyqt6`).
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TurboNZL/ghaccountscoper/main/install.sh | sh
+```
+
+**Windows 11.** Run in PowerShell. It installs Git, `gh` and Python with winget if they are missing.
+
+```powershell
+irm https://raw.githubusercontent.com/TurboNZL/ghaccountscoper/main/install.ps1 | iex
+```
+
+From a download of this repo, run `./install.sh` or double-click `install.bat` instead.
+Accounts and folder rules are per computer. Run the same command again to update.
 
 ## Use
 
@@ -36,3 +47,7 @@ on Windows `%LOCALAPPDATA%\gh-accounts` and the Start menu shortcut).
 ## Test
 
 `python3 test_core.py`
+
+## License
+
+[MIT](LICENSE)

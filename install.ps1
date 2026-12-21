@@ -1,4 +1,6 @@
-# Installs GitHub Accounts into the Windows 11 Start menu. Run install.bat.
+# Installs GitHub Accounts into the Windows 11 Start menu. Run install.bat, or pipe from irm.
+# The script block keeps these settings out of your session when piped into iex.
+& {
 $ErrorActionPreference = 'Stop'
 
 function Refresh-Path {
@@ -23,7 +25,13 @@ Need py Python.Python.3.13
 
 $dest = Join-Path $env:LOCALAPPDATA 'gh-accounts'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item "$PSScriptRoot\app.py", "$PSScriptRoot\core.py" $dest -Force
+foreach ($f in 'app.py', 'core.py') {
+    if ($PSScriptRoot -and (Test-Path "$PSScriptRoot\core.py")) {
+        Copy-Item "$PSScriptRoot\$f" $dest -Force
+    } else {
+        Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/TurboNZL/ghaccountscoper/main/$f" -OutFile "$dest\$f"
+    }
+}
 
 py -3 -m venv "$dest\venv"
 if ($LASTEXITCODE) { throw 'Could not create the Python environment.' }
@@ -37,3 +45,4 @@ $s.Arguments = "`"$dest\app.py`""
 $s.WorkingDirectory = $dest
 $s.Save()
 Write-Host "Installed. Look for 'GitHub Accounts' in the Start menu."
+}
