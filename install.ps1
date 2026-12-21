@@ -16,6 +16,7 @@ function Need($command, $id) {
     if ((Read-Host "$id is missing. Install it now with winget? [y/N]") -notmatch '^[Yy]') {
         throw "$id is required. Install it, then run this again."
     }
+    Write-Host 'Installing. Windows may open an admin prompt behind this window.'
     winget install --id $id -e --accept-source-agreements --accept-package-agreements
     Refresh-Path
     if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
@@ -23,6 +24,7 @@ function Need($command, $id) {
     }
 }
 
+Write-Host 'Checking for Git, GitHub CLI and Python...'
 Need git Git.Git
 Need gh GitHub.cli
 # 'py' is the Python launcher; the bare 'python' on a fresh Windows is only a Store stub.
@@ -30,6 +32,7 @@ Need py Python.Python.3.13
 
 $dest = Join-Path $env:LOCALAPPDATA 'gh-accounts'
 New-Item -ItemType Directory -Force $dest | Out-Null
+Write-Host 'Getting the app files...'
 foreach ($f in 'app.py', 'core.py') {
     if ($PSScriptRoot -and (Test-Path "$PSScriptRoot\core.py")) {
         Copy-Item "$PSScriptRoot\$f" $dest -Force
@@ -38,9 +41,11 @@ foreach ($f in 'app.py', 'core.py') {
     }
 }
 
+Write-Host 'Creating the Python environment...'
 py -3 -m venv "$dest\venv"
 if ($LASTEXITCODE) { throw 'Could not create the Python environment.' }
-& "$dest\venv\Scripts\python.exe" -m pip install --quiet PySide6
+Write-Host 'Downloading Qt (about 80 MB). This can take a few minutes...'
+& "$dest\venv\Scripts\python.exe" -m pip install PySide6-Essentials
 if ($LASTEXITCODE) { throw 'Could not install PySide6.' }
 
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'GitHub Accounts.lnk'
