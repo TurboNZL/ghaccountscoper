@@ -1,0 +1,39 @@
+# Installs GitHub Accounts into the Windows 11 Start menu. Run install.bat.
+$ErrorActionPreference = 'Stop'
+
+function Refresh-Path {
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+                [Environment]::GetEnvironmentVariable('Path', 'User')
+}
+
+function Need($command, $id) {
+    if (Get-Command $command -ErrorAction SilentlyContinue) { return }
+    Write-Host "Installing $id..."
+    winget install --id $id -e --accept-source-agreements --accept-package-agreements
+    Refresh-Path
+    if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
+        throw "$id was installed but '$command' was not found. Close this window and run install.bat again."
+    }
+}
+
+Need git Git.Git
+Need gh GitHub.cli
+# 'py' is the Python launcher; the bare 'python' on a fresh Windows is only a Store stub.
+Need py Python.Python.3.13
+
+$dest = Join-Path $env:LOCALAPPDATA 'gh-accounts'
+New-Item -ItemType Directory -Force $dest | Out-Null
+Copy-Item "$PSScriptRoot\app.py", "$PSScriptRoot\core.py" $dest -Force
+
+py -3 -m venv "$dest\venv"
+if ($LASTEXITCODE) { throw 'Could not create the Python environment.' }
+& "$dest\venv\Scripts\python.exe" -m pip install --quiet PySide6
+if ($LASTEXITCODE) { throw 'Could not install PySide6.' }
+
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'GitHub Accounts.lnk'
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+$s.TargetPath = "$dest\venv\Scripts\pythonw.exe"
+$s.Arguments = "`"$dest\app.py`""
+$s.WorkingDirectory = $dest
+$s.Save()
+Write-Host "Installed. Look for 'GitHub Accounts' in the Start menu."
