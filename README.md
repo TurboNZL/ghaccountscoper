@@ -4,13 +4,15 @@ Choose which `gh` account each folder uses.
 
 ## Install
 
-**Linux (KDE).** Needs `gh` and Qt for Python (`sudo apt install gh python3-pyqt6`).
+<sub>Missing dependencies can optionally be installed automatically; the installer asks first.</sub>
+
+**Linux (KDE)**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/TurboNZL/ghaccountscoper/main/install.sh | sh
 ```
 
-**Windows 11.** Run in PowerShell. It installs Git, `gh` and Python with winget if they are missing.
+**Windows 11** (PowerShell)
 
 ```powershell
 irm https://raw.githubusercontent.com/TurboNZL/ghaccountscoper/main/install.ps1 | iex
@@ -21,15 +23,17 @@ Accounts and folder rules are per computer. Run the same command again to update
 
 ## Use
 
-1. **Accounts** tab: add each GitHub account. The default account is used anywhere without a rule.
+1. **Accounts** tab: add each GitHub account. For folders without a rule, tick **Default login**
+   (who pushes and pulls) and **Commit identity** (whose name is on commits).
+   **Add identity** saves a name and email that isn't a GitHub account.
 2. **Folders** tab: *Add folder*, pick the account, save. Put your repos inside that folder.
-3. Tick the `gh` checkbox if you want `gh pr create` and friends to follow the folders as well.
+3. Tick **gh command** on a folder if `gh pr create` and friends should follow it too (requires new terminal).
 
 ## What it changes
 
 - Adds a marked block at the end of `~/.gitconfig` (original kept as `.gitconfig.before-gh-accounts`).
 - Stores rules in `~/.config/gh-accounts` (Windows: `%APPDATA%\gh-accounts`).
-- With the checkbox ticked, adds a `gh` function to your shell startup file or PowerShell profile.
+- While any folder has **gh command** ticked, adds a `gh` function to your shell startup file or PowerShell profile.
 - Tokens stay in gh's own storage.
 
 ## Limits
@@ -40,7 +44,7 @@ Accounts and folder rules are per computer. Run the same command again to update
 
 ## Uninstall
 
-Remove all folder rules and untick the checkbox, then delete the app folder
+Remove all folder rules, then delete the app folder
 (`~/.local/share/gh-accounts` and `~/.local/share/applications/gh-accounts.desktop`;
 on Windows `%LOCALAPPDATA%\gh-accounts` and the Start menu shortcut).
 

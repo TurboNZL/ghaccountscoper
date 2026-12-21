@@ -5,11 +5,11 @@ import re
 import sys
 
 try:
-    from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QUrl
+    from PySide6.QtCore import QModelIndex, QProcess, QProcessEnvironment, Qt, QTimer, QUrl
     from PySide6.QtGui import QDesktopServices, QIcon
     from PySide6.QtWidgets import *
 except ImportError:
-    from PyQt6.QtCore import QProcess, QProcessEnvironment, Qt, QUrl
+    from PyQt6.QtCore import QModelIndex, QProcess, QProcessEnvironment, Qt, QTimer, QUrl
     from PyQt6.QtGui import QDesktopServices, QIcon
     from PyQt6.QtWidgets import *
 
@@ -160,6 +160,73 @@ class LoginDialog(QDialog):
         super().reject()
 
 
+class Table(QTableWidget):
+    """Single-row selection that a second click, or a click on empty space, clears."""
+
+    def __init__(self, headers, stretch):
+        super().__init__(0, len(headers))
+        self.unselect = False
+        self.setHorizontalHeaderLabels(headers)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.verticalHeader().hide()
+        header = self.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
+
+    def mousePressEvent(self, event):
+        index = self.indexAt(event.position().toPoint())
+        self.unselect = not index.isValid() or self.selectionModel().isRowSelected(index.row(), index.parent())
+        super().mousePressEvent(event)  # still needed for double-click
+        if self.unselect:
+            self.deselect()
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if self.unselect:  # Qt selects the row again on release
+            self.deselect()
+            self.unselect = False
+
+    def deselect(self):
+        self.clearSelection()
+        self.setCurrentIndex(QModelIndex())
+
+    def selected_row(self):
+        rows = self.selectionModel().selectedRows()
+        return rows[0].row() if rows else -1
+
+    def check(self, row, column, on, action=None):
+        """A centred checkbox. Without an action it is greyed out."""
+        cell = QWidget()
+        layout = QHBoxLayout(cell)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box = QCheckBox()
+        box.setChecked(on)
+        box.setEnabled(action is not None)
+        if action:
+            # Deferred: the action rebuilds the table, which destroys this box.
+            box.clicked.connect(lambda state: QTimer.singleShot(0, lambda: action(state)))
+        layout.addWidget(box)
+        self.setCellWidget(row, column, cell)
+
+
+class IdentityDialog(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Add commit identity")
+        self.setMinimumWidth(420)
+        form = QFormLayout(self)
+        self.name, self.email = QLineEdit(), QLineEdit()
+        form.addRow("Commit name", self.name)
+        form.addRow("Commit email", self.email)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+
 def button(layout, text, slot):
     b = QPushButton(text)
     b.clicked.connect(lambda: slot())
@@ -180,16 +247,8 @@ class Window(QWidget):
         v = QVBoxLayout(folders)
         v.addWidget(QLabel("Repositories inside these folders use the chosen account. "
                            "Everywhere else uses the default account."))
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Folder", "Account", "Commit name", "Commit email"])
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().hide()
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.table.doubleClicked.connect(lambda: self.edit_rule())
+        self.table = Table(["Folder", "Account", "Commit name", "Commit email", "gh command"], 0)
+        self.table.doubleClicked.connect(lambda index: self.rule_dialog(index.row()))
         v.addWidget(self.table)
         row = QHBoxLayout()
         button(row, "Add folder…", self.add_rule)
@@ -198,23 +257,34 @@ class Window(QWidget):
         row.addStretch()
         button(row, "Check a folder…", self.check_folder)
         v.addLayout(row)
-        self.hook = QCheckBox("Make the gh command follow these folders too (open a new terminal afterwards)")
-        self.hook.clicked.connect(self.toggle_hook)
-        v.addWidget(self.hook)
+        note = QLabel("Tick “gh command” to make gh follow that folder too (requires new terminal).")
+        note.setWordWrap(True)
+        v.addWidget(note)
         tabs.addTab(folders, "Folders")
 
         accounts = QWidget()
         v = QVBoxLayout(accounts)
-        self.list = QListWidget()
+        help_text = QLabel("Default login: whose access is used to push and pull. "
+                           "Commit identity: whose name is written on your commits. "
+                           "Folder rules override both.")
+        help_text.setWordWrap(True)
+        v.addWidget(help_text)
+        self.list = Table(["Account or identity", "Type", "Default login", "Commit identity"], 0)
         v.addWidget(self.list)
+        self.identity = QLabel()
+        self.identity.setTextFormat(Qt.TextFormat.PlainText)
+        self.identity.setWordWrap(True)
+        v.addWidget(self.identity)
         row = QHBoxLayout()
         button(row, "Add account…", self.add_account)
-        button(row, "Make default", self.make_default)
-        button(row, "Sign out", self.sign_out)
+        button(row, "Add identity…", self.add_identity)
+        self.sign_out_button = button(row, "Sign out", self.sign_out)
+        self.remove_button = button(row, "Remove identity", self.remove_identity)
         row.addStretch()
         v.addLayout(row)
         tabs.addTab(accounts, "Accounts")
-        self.refresh()
+        self.list.itemSelectionChanged.connect(self.update_buttons)
+        self.guard(core.remember_own_identity)
 
     def guard(self, action):
         try:
@@ -227,18 +297,33 @@ class Window(QWidget):
     def refresh(self):
         data = core.load()
         self.accounts = core.accounts()
-        self.list.clear()
-        for user, active in self.accounts:
-            item = QListWidgetItem(f"{user}   (default)" if active else user)
-            item.setData(Qt.ItemDataRole.UserRole, user)
-            self.list.addItem(item)
+        current = core.global_identity()
+        author = core.identity_account(current[1], [u for u, _ in self.accounts])
+        self.identities = [(i["name"], i["email"]) for i in data["identities"]]
+        self.list.deselect()
+        self.list.setRowCount(len(self.accounts) + len(self.identities))
+        for r, (user, active) in enumerate(self.accounts):
+            self.list.setItem(r, 0, QTableWidgetItem(user))
+            self.list.setItem(r, 1, QTableWidgetItem("GitHub account"))
+            self.list.check(r, 2, active, lambda on, u=user: self.make_default(u))
+            self.list.check(r, 3, user == author, lambda on, u=user: self.use_account(u))
+        for r, (name, email) in enumerate(self.identities, len(self.accounts)):
+            self.list.setItem(r, 0, QTableWidgetItem(f"{name} <{email}>"))
+            self.list.setItem(r, 1, QTableWidgetItem("Manual identity"))
+            self.list.check(r, 2, False)
+            self.list.check(r, 3, (name, email) == current,
+                            lambda on, n=name, e=email: self.use_identity(n, e))
+        self.identity.setText(
+            f"Commits outside folder rules are signed: {current[0]} <{current[1]}>" if any(current)
+            else "No commit identity is set for folders without a rule.")
+        self.update_buttons()
         known = {u for u, _ in self.accounts}
         self.table.setRowCount(len(data["scopes"]))
         for r, s in enumerate(data["scopes"]):
             account = s["user"] if s["user"] in known else f"{s['user']} (signed out)"
             for c, text in enumerate([s["folder"], account, s["name"], s["email"]]):
                 self.table.setItem(r, c, QTableWidgetItem(text))
-        self.hook.setChecked(data.get("shell_hook", False))
+            self.table.check(r, 4, s["gh"], lambda on, i=r: self.set_gh(i, on))
 
     # folder rules
     def rule_dialog(self, index=None):
@@ -251,25 +336,26 @@ class Window(QWidget):
         if not dialog.exec():
             return
         new = dialog.rule()
+        new["gh"] = old["gh"] if old else False
         kept = [s for i, s in enumerate(data["scopes"])
                 if i != index and core.norm(s["folder"]) != core.norm(new["folder"])]
         data["scopes"] = sorted(kept + [new], key=lambda s: s["folder"].lower())
-        self.guard(lambda: core.save(data))
+        self.save_rules(data)
 
     def add_rule(self):
         self.rule_dialog()
 
     def edit_rule(self):
-        if self.table.currentRow() >= 0:
-            self.rule_dialog(self.table.currentRow())
+        if self.table.selected_row() >= 0:
+            self.rule_dialog(self.table.selected_row())
 
     def remove_rule(self):
-        row = self.table.currentRow()
+        row = self.table.selected_row()
         if row < 0:
             return
         data = core.load()
         del data["scopes"][row]
-        self.guard(lambda: core.save(data))
+        self.save_rules(data)
 
     def check_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Which folder?", str(core.home()))
@@ -283,23 +369,55 @@ class Window(QWidget):
             text = f"{folder}\n\nhas no rule, so it uses the default account: {default}"
         QMessageBox.information(self, "GitHub Accounts", text)
 
-    def toggle_hook(self):
-        warning = self.guard(lambda: core.set_shell_hook(self.hook.isChecked()))
+    def set_gh(self, index, on):
+        data = core.load()
+        data["scopes"][index]["gh"] = on
+        self.save_rules(data)
+
+    def save_rules(self, data):
+        def action():
+            core.save(data)
+            return core.sync_shell_hook()
+
+        warning = self.guard(action)
         if warning:
             QMessageBox.warning(self, "GitHub Accounts", warning)
 
     # accounts
     def selected_user(self):
-        item = self.list.currentItem()
-        return item.data(Qt.ItemDataRole.UserRole) if item else None
+        row = self.list.selected_row()
+        return self.accounts[row][0] if 0 <= row < len(self.accounts) else None
+
+    def selected_identity(self):
+        row = self.list.selected_row() - len(self.accounts)
+        return self.identities[row] if row >= 0 else None
+
+    def update_buttons(self):
+        self.sign_out_button.setEnabled(self.selected_user() is not None)
+        self.remove_button.setEnabled(self.selected_identity() is not None)
+
+    def add_identity(self):
+        dialog = IdentityDialog(self)
+        if dialog.exec():
+            self.guard(lambda: core.add_identity(dialog.name.text(), dialog.email.text()))
+
+    def remove_identity(self):
+        chosen = self.selected_identity()
+        if chosen:
+            self.guard(lambda: core.remove_identity(*chosen))
 
     def add_account(self):
         self.guard(lambda: LoginDialog(self).exec())
 
-    def make_default(self):
-        user = self.selected_user()
-        if user:
-            self.guard(lambda: core.run_gh("auth", "switch", "--hostname", core.HOST, "--user", user))
+    def make_default(self, user):
+        # There is always one default, so unticking it just redraws the tick.
+        self.guard(lambda: core.run_gh("auth", "switch", "--hostname", core.HOST, "--user", user))
+
+    def use_account(self, user):
+        self.guard(lambda: core.set_global_identity(*core.identity_for(user)))
+
+    def use_identity(self, name, email):
+        self.guard(lambda: core.set_global_identity(name, email))
 
     def sign_out(self):
         user = self.selected_user()

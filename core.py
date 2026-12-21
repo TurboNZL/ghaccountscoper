@@ -122,6 +122,9 @@ def load():
     except FileNotFoundError:
         data = {}
     data.setdefault("scopes", [])
+    data.setdefault("identities", [])
+    for s in data["scopes"]:  # older versions had one gh switch for all folders
+        s.setdefault("gh", data.get("shell_hook", False))
     return data
 
 
@@ -229,6 +232,76 @@ def save(data):
     write_text(gc, text)
 
 
+# ---------- global commit identity ----------
+
+def git_global(*args):
+    r = subprocess.run(["git", "config", "--global", *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", **NO_WINDOW)
+    # 1: key not set. 5: nothing to unset.
+    if r.returncode not in (0, 1, 5):
+        raise RuntimeError(r.stderr.strip() or "git config failed")
+    return r.stdout.rstrip("\n")
+
+
+def global_identity():
+    """(name, email) used by commits outside any folder rule."""
+    return git_global("--get", "user.name"), git_global("--get", "user.email")
+
+
+def identity_account(email, users):
+    """Which signed-in account an email belongs to, judged by GitHub's noreply form."""
+    m = re.fullmatch(r"(?:\d+\+)?([^@+]+)@users\.noreply\.github\.com", email, re.I)
+    return next((u for u in users if m and u.lower() == m.group(1).lower()), None)
+
+
+def set_global_identity(name, email):
+    """Commit as this outside folder rules."""
+    remember_own_identity()  # so the one being replaced can be ticked again
+    backup_once(gitconfig_path())
+    git_global("user.name", name)
+    git_global("user.email", email)
+    # git may have added [user] below our block, which would beat the folder rules.
+    save(load())
+
+
+def add_identity(name, email):
+    """Save a commit identity that is not a gh account."""
+    name, email = name.strip(), email.strip()
+    if not name or "@" not in email:
+        raise ValueError("Enter a name and an email address.")
+    if identity_account(email, [u for u, _ in accounts()]):
+        raise ValueError("That address belongs to an account already in the list.")
+    data = load()
+    entry = {"name": name, "email": email}
+    if entry not in data["identities"]:
+        data["identities"].append(entry)
+        save(data)
+
+
+def remove_identity(name, email):
+    if (name, email) == global_identity():
+        raise ValueError("Commits are using this identity. Tick another one first.")
+    data = load()
+    data["identities"] = [i for i in data["identities"] if (i["name"], i["email"]) != (name, email)]
+    save(data)
+
+
+def remember_own_identity():
+    """List the identity already in your git config, so it is never lost."""
+    found = [global_identity()]
+    previous = load().get("previous_identity")  # written by an older version
+    if previous:
+        found.append(tuple(previous))
+    users = [u for u, _ in accounts()]
+    for name, email in found:
+        if name and "@" in email and not identity_account(email, users):
+            add_identity(name, email)
+    if previous:
+        data = load()
+        data.pop("previous_identity", None)
+        save(data)
+
+
 # ---------- `gh` command integration ----------
 
 def python_exe():
@@ -300,6 +373,13 @@ def shell_files():
     return files
 
 
+def sync_shell_hook():
+    """Install the hook while any folder wants it. Returns a warning string."""
+    data = load()
+    wanted = any(s["gh"] for s in data["scopes"])
+    return set_shell_hook(wanted) if wanted != data.get("shell_hook", False) else ""
+
+
 def set_shell_hook(on):
     """Add or remove the hook. Returns a warning string (may be empty)."""
     for path, kind in shell_files():
@@ -333,7 +413,7 @@ def set_shell_hook(on):
 def main(argv):
     if len(argv) == 3 and argv[1] == "token":
         rule = match(argv[2], load()["scopes"])
-        if rule:
+        if rule and rule["gh"]:
             try:
                 print(token_for_user(rule["user"]))
             except RuntimeError as e:

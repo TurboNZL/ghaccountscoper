@@ -24,6 +24,7 @@ class Scoping(unittest.TestCase):
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
         self.saved = dict(os.environ)
+        self.real = core.identity_for, core.accounts
         os.environ.update(HOME=str(root), GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
                           GH_ACCOUNTS_DIR=str(root / "rules"),
                           PATH=f"{gh.parent}{os.pathsep}{os.environ['PATH']}")
@@ -37,12 +38,13 @@ class Scoping(unittest.TestCase):
             subprocess.run(["git", "init", "-q", str(root / d)], check=True)
 
     def tearDown(self):
+        core.identity_for, core.accounts = self.real
         os.environ.clear()
         os.environ.update(self.saved)
         self.tmp.cleanup()
 
     def rule(self, folder, user):
-        return {"folder": str(self.root / folder), "user": user, "name": f'{user} "q"', "email": f"{user}@x"}
+        return {"folder": str(self.root / folder), "user": user, "name": f'{user} "q"', "email": f"{user}@x", "gh": True}
 
     def git(self, repo, *args, stdin=None):
         return subprocess.run(["git", "-C", str(self.root / repo), *args], input=stdin,
@@ -83,6 +85,40 @@ class Scoping(unittest.TestCase):
                                 str(self.root / folder)], capture_output=True, text=True)
             self.assertEqual(r.stdout.strip(), expected, r.stderr)
         core.set_shell_hook(False)
+        self.assertNotIn("gh()", (self.root / ".bashrc").read_text())
+
+    def test_global_identity_keeps_folder_rules_on_top(self):
+        gc = self.root / ".gitconfig"
+        gc.write_text("")  # no [user] yet, so git appends one at the end
+        core.save({"scopes": [self.rule("work", "work")]})
+        core.set_global_identity("me", "1+me@users.noreply.github.com")
+        email = lambda repo: self.git(repo, "config", "user.email").stdout.strip()
+        self.assertEqual(email("other/d"), "1+me@users.noreply.github.com")
+        self.assertEqual(email("work/a"), "work@x")
+
+    def test_own_identity_stays_listed(self):
+        core.accounts = lambda: [("me", True)]
+        core.set_global_identity("me", "1+me@users.noreply.github.com")
+        self.assertEqual(core.load()["identities"], [{"name": "Default", "email": "d@x"}])
+        with self.assertRaises(ValueError):
+            core.remove_identity("me", "1+me@users.noreply.github.com")
+        with self.assertRaises(ValueError):
+            core.add_identity("x", "1+me@users.noreply.github.com")
+        core.set_global_identity("Default", "d@x")
+        core.add_identity("Other", "o@x")
+        core.remove_identity("Other", "o@x")
+        self.assertEqual(len(core.load()["identities"]), 1)
+
+    def test_gh_hook_is_per_folder(self):
+        off = dict(self.rule("work/inner", "inner"), gh=False)
+        core.save({"scopes": [self.rule("work", "work"), off]})
+        core.sync_shell_hook()
+        self.assertIn("gh()", (self.root / ".bashrc").read_text())
+        run = lambda d: subprocess.run([core.python_exe(), core.__file__, "token", str(self.root / d)],
+                                       capture_output=True, text=True).stdout.strip()
+        self.assertEqual((run("work/a"), run("work/inner/b")), ("token-work", ""))
+        core.save(dict(core.load(), scopes=[off]))
+        core.sync_shell_hook()
         self.assertNotIn("gh()", (self.root / ".bashrc").read_text())
 
     def test_parse_hosts(self):

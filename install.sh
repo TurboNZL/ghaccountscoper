@@ -4,9 +4,43 @@ set -eu
 dest="$HOME/.local/share/gh-accounts"
 apps="$HOME/.local/share/applications"
 
-command -v gh >/dev/null || { echo "Install GitHub CLI first: sudo apt install gh"; exit 1; }
-python3 -c 'import PySide6' 2>/dev/null || python3 -c 'import PyQt6' 2>/dev/null ||
-    { echo "Install Qt for Python first: sudo apt install python3-pyqt6"; exit 1; }
+have_qt() {
+    python3 -c 'import PySide6' 2>/dev/null || python3 -c 'import PyQt6' 2>/dev/null
+}
+
+# Package names for whichever package manager this system has.
+if command -v apt-get >/dev/null; then
+    install="apt-get install -y"; gh=gh; python=python3; qt=python3-pyqt6
+elif command -v dnf >/dev/null; then
+    install="dnf install -y"; gh=gh; python=python3; qt=python3-pyqt6
+elif command -v pacman >/dev/null; then
+    install="pacman -S --needed --noconfirm"; gh=github-cli; python=python; qt=python-pyqt6
+elif command -v zypper >/dev/null; then
+    install="zypper install -y"; gh=gh; python=python3; qt=python3-PyQt6
+else
+    install=; gh=gh; python=python3; qt=PyQt6
+fi
+
+missing=
+command -v git >/dev/null || missing="$missing git"
+command -v gh >/dev/null || missing="$missing $gh"
+command -v python3 >/dev/null || missing="$missing $python"
+have_qt || missing="$missing $qt"
+
+if [ -n "$missing" ]; then
+    echo "Missing dependencies:$missing"
+    # Ask on the terminal: when piped from curl, stdin is this script.
+    if [ -z "$install" ] || ! (: </dev/tty) 2>/dev/null; then
+        echo "Install them, then run this again."
+        exit 1
+    fi
+    printf 'Install them now with sudo? [y/N] '
+    read -r answer </dev/tty
+    case "$answer" in
+        [Yy]*) sudo $install $missing </dev/null ;;
+        *) echo "Nothing installed. Install them, then run this again."; exit 1 ;;
+    esac
+fi
 
 # Run from a download of the repo, copy its files. Piped from curl, fetch them.
 src=

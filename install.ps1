@@ -10,7 +10,12 @@ function Refresh-Path {
 
 function Need($command, $id) {
     if (Get-Command $command -ErrorAction SilentlyContinue) { return }
-    Write-Host "Installing $id..."
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        throw "$id is missing and winget is not available. Install it, then run this again."
+    }
+    if ((Read-Host "$id is missing. Install it now with winget? [y/N]") -notmatch '^[Yy]') {
+        throw "$id is required. Install it, then run this again."
+    }
     winget install --id $id -e --accept-source-agreements --accept-package-agreements
     Refresh-Path
     if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
